@@ -20,8 +20,11 @@ INCLUDES := -I../bdwgc/include \
 # Libraries to link - all dependencies are embedded in codon-light static library
 LIBS := -L$(CODON_LIGHT_BUILD) -lcodon-light \
         -L$(CODON_LIGHT_BUILD)/bdwgc -lgc \
+        -L$(CODON_LIGHT_BUILD)/cpptrace -lcpptrace \
+        -L$(CODON_LIGHT_BUILD)/_deps/libdwarf-build/src/lib/libdwarf -ldwarf \
+        -L$(CODON_LIGHT_BUILD)/_deps/zstd-build/lib -lzstd \
         -L$(CODON_LIGHT_BUILD)/_deps/fmt-build -lfmt \
-        -ldl -lm -pthread -lstdc++
+        -lz -ldl -lm -pthread -lstdc++
 
 .PHONY: all clean build-lib
 

@@ -124,7 +124,7 @@ struct Backtrace {
 #if defined(SEQ_BACKTRACE_CPPTRACE)
 // OS platforms: full symbolication via cpptrace
 static void capture_backtrace(Backtrace *bt) {
-  auto trace = cpptrace::generate_stacktrace(/*skip=*/2);
+  auto trace = cpptrace::generate_trace(/*skip=*/2);
   for (const auto &f : trace.frames) {
     const char *sym  = f.symbol.empty()   ? "<unknown>" : f.symbol.c_str();
     const char *file = f.filename.empty() ? "<unknown>" : f.filename.c_str();
@@ -355,7 +355,7 @@ static void seq_delete_unwind_exc(_Unwind_Reason_Code reason,
 // seq_exc_init — no-op without JIT
 // ---------------------------------------------------------------------------
 
-SEQ_FUNC void seq_exc_init(int flags) {
+void seq_exc_init(int flags) {
   (void)flags;
 }
 
@@ -634,3 +634,15 @@ SEQ_FUNC int64_t seq_exc_offset() {
   static CodonBaseException dummy = {};
   return (int64_t)((uintptr_t)&dummy - (uintptr_t)&(dummy.unwindException));
 }
+
+// // ---------------------------------------------------------------------------
+// // OpenMP GC callback stub (called from seq_init in lib.cpp)
+// // ---------------------------------------------------------------------------
+
+// SEQ_FUNC void __kmpc_set_gc_callbacks(void *get_stack_base, void *register_thread,
+//                                       void *add_roots, void *del_roots) {
+//   (void)get_stack_base;
+//   (void)register_thread;
+//   (void)add_roots;
+//   (void)del_roots;
+// }
