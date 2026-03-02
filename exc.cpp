@@ -25,9 +25,11 @@
 // ---------------------------------------------------------------------------
 // Backtrace backend selection
 // ---------------------------------------------------------------------------
-#if defined(SEQ_PLATFORM_BAREMETAL)
-  #define SEQ_BACKTRACE_UNWIND   // _Unwind_Backtrace from LLVM libunwind
-  #include "exc_symmap.h"        // embedded symbol map support
+#if defined(SEQ_PLATFORM_BAREMETAL) || defined(SEQ_PLATFORM_WASM)
+  #define SEQ_BACKTRACE_UNWIND   // _Unwind_Backtrace (libunwind or emscripten)
+  #if defined(SEQ_PLATFORM_BAREMETAL)
+    #include "exc_symmap.h"      // embedded symbol map support
+  #endif
 #else
   #define SEQ_BACKTRACE_CPPTRACE
   #include <cpptrace/cpptrace.hpp>
@@ -136,8 +138,9 @@ static void capture_backtrace(Backtrace *bt) {
 }
 
 #elif defined(SEQ_BACKTRACE_UNWIND)
-// Baremetal: use _Unwind_Backtrace from LLVM libunwind.
-// Supports ARM-A, ARM-M (EHABI), RISC-V, x86_64.
+// Baremetal / wasm: use _Unwind_Backtrace.
+// Baremetal: from LLVM libunwind (ARM-A/M EHABI, RISC-V, x86_64).
+// Wasm: from emscripten's -fexceptions runtime.
 static _Unwind_Reason_Code unwind_bt_callback(struct _Unwind_Context *ctx,
                                                void *data) {
   auto *bt = (Backtrace *)data;
@@ -152,6 +155,7 @@ static void capture_backtrace(Backtrace *bt) {
   _Unwind_Backtrace(unwind_bt_callback, bt);
 }
 
+#if defined(SEQ_PLATFORM_BAREMETAL)
 // Resolve raw PCs to symbols using the embedded symbol map (if available).
 static void resolve_backtrace_symbols(Backtrace *bt) {
   for (size_t i = 0; i < bt->count; i++) {
@@ -175,7 +179,8 @@ static void resolve_backtrace_symbols(Backtrace *bt) {
     }
   }
 }
-#endif
+#endif // SEQ_PLATFORM_BAREMETAL
+#endif // SEQ_BACKTRACE_UNWIND
 
 // ---------------------------------------------------------------------------
 // Structs matching Codon's runtime layout
@@ -376,7 +381,7 @@ SEQ_FUNC void *seq_alloc_exc(void *obj) {
     e->bt.count = 0;
     capture_backtrace(&e->bt);
 
-#if defined(SEQ_BACKTRACE_UNWIND)
+#if defined(SEQ_PLATFORM_BAREMETAL)
     // On baremetal, optionally resolve symbols from the embedded map
     if (seq_flags & SEQ_FLAG_EMBEDDED_SYMBOLS)
       resolve_backtrace_symbols(&e->bt);

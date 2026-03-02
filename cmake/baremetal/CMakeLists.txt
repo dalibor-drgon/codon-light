@@ -15,6 +15,10 @@
 # embedded symbol map (see exc_symmap.h and tools/gen_symmap.py).
 
 cmake_minimum_required(VERSION 3.14)
+
+# Cross-compilation: skip linking during compiler test (baremetal has no libc _exit)
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+
 project(codon-light-baremetal CXX C)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -76,6 +80,7 @@ if(UNWIND_INCLUDE)
   target_include_directories(codon_rt_obj PRIVATE ${UNWIND_INCLUDE})
 endif()
 # No GC_THREADS on baremetal
+target_compile_definitions(codon_rt_obj PRIVATE SEQ_NO_THREADS)
 target_link_libraries(codon_rt_obj PRIVATE fmt::fmt fast_float)
 
 # Compiler flags for reliable stack walking

@@ -11,7 +11,7 @@ def main():
     print("First 10 Fibonacci numbers:")
     for fib in fibs:
         print(fib)
-    print(fibs)
+    print(f"{len(fibs)}:", fibs)
     raise ValueError("Hell")
 
 if __name__ == "__main__":

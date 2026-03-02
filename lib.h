@@ -28,6 +28,17 @@ struct seq_str_t {
   char *str;
 };
 
+// On wasm32, seq_str_t is 12 bytes (i64 len + i32 ptr).  Clang/emcc passes
+// structs >8 bytes by hidden pointer, but Codon decomposes them into individual
+// register-sized arguments.  These macros let a single declaration serve both ABIs.
+#ifdef __wasm__
+#define SEQ_STR_PARAM(name)  seq_int_t name##_len, char *name##_ptr
+#define SEQ_STR_LOCAL(name)  seq_str_t name = {name##_len, name##_ptr}
+#else
+#define SEQ_STR_PARAM(name)  seq_str_t name
+#define SEQ_STR_LOCAL(name)  /* name is already a struct */
+#endif
+
 struct seq_time_t {
   int16_t year;
   int16_t yday;
@@ -53,13 +64,13 @@ SEQ_FUNC bool seq_gmtime(seq_int_t secs, seq_time_t *output);
 SEQ_FUNC seq_int_t seq_mktime(seq_time_t *time);
 SEQ_FUNC void seq_sleep(double secs);
 SEQ_FUNC char **seq_env();
-SEQ_FUNC void seq_assert_failed(seq_str_t file, seq_int_t line);
+SEQ_FUNC void seq_assert_failed(SEQ_STR_PARAM(file), seq_int_t line);
 
-SEQ_FUNC void *seq_alloc(size_t n);
-SEQ_FUNC void *seq_alloc_atomic(size_t n);
-SEQ_FUNC void *seq_alloc_uncollectable(size_t n);
-SEQ_FUNC void *seq_alloc_atomic_uncollectable(size_t n);
-SEQ_FUNC void *seq_realloc(void *p, size_t newsize, size_t oldsize);
+SEQ_FUNC void *seq_alloc(seq_int_t n);
+SEQ_FUNC void *seq_alloc_atomic(seq_int_t n);
+SEQ_FUNC void *seq_alloc_uncollectable(seq_int_t n);
+SEQ_FUNC void *seq_alloc_atomic_uncollectable(seq_int_t n);
+SEQ_FUNC void *seq_realloc(void *p, seq_int_t newsize, seq_int_t oldsize);
 SEQ_FUNC void seq_free(void *p);
 SEQ_FUNC void seq_register_finalizer(void *p, void (*f)(void *obj, void *data));
 
@@ -76,18 +87,18 @@ SEQ_FUNC _Unwind_Reason_Code seq_personality(int version, _Unwind_Action actions
                                              _Unwind_Context *context);
 SEQ_FUNC int64_t seq_exc_offset();
 
-SEQ_FUNC seq_str_t seq_str_int(seq_int_t n, seq_str_t format, bool *error);
-SEQ_FUNC seq_str_t seq_str_uint(seq_int_t n, seq_str_t format, bool *error);
-SEQ_FUNC seq_str_t seq_str_float(double f, seq_str_t format, bool *error);
-SEQ_FUNC seq_str_t seq_str_ptr(void *p, seq_str_t format, bool *error);
-SEQ_FUNC seq_str_t seq_str_str(seq_str_t s, seq_str_t format, bool *error);
+SEQ_FUNC seq_str_t seq_str_int(seq_int_t n, SEQ_STR_PARAM(format), bool *error);
+SEQ_FUNC seq_str_t seq_str_uint(seq_int_t n, SEQ_STR_PARAM(format), bool *error);
+SEQ_FUNC seq_str_t seq_str_float(double f, SEQ_STR_PARAM(format), bool *error);
+SEQ_FUNC seq_str_t seq_str_ptr(void *p, SEQ_STR_PARAM(format), bool *error);
+SEQ_FUNC seq_str_t seq_str_str(SEQ_STR_PARAM(s), SEQ_STR_PARAM(format), bool *error);
 
 SEQ_FUNC void *seq_stdin();
 SEQ_FUNC void *seq_stdout();
 SEQ_FUNC void *seq_stderr();
 
-SEQ_FUNC void seq_print(seq_str_t str);
-SEQ_FUNC void seq_print_full(seq_str_t str, FILE *fo);
+SEQ_FUNC void seq_print(SEQ_STR_PARAM(str));
+SEQ_FUNC void seq_print_full(SEQ_STR_PARAM(str), FILE *fo);
 
 SEQ_FUNC void *seq_lock_new();
 SEQ_FUNC bool seq_lock_acquire(void *lock, bool block, double timeout);

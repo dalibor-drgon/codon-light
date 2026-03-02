@@ -44,6 +44,9 @@ extern "C" void __kmpc_set_gc_callbacks(gc_setup_callback get_stack_base,
                                         gc_roots_callback add_roots,
                                         gc_roots_callback del_roots);
 
+// int64_t strlen(const char *s);
+// void fflush(void *f);
+
 void seq_exc_init(int flags);
 
 int seq_flags;
@@ -52,7 +55,9 @@ SEQ_FUNC void seq_init(int flags) {
 #if !USE_STANDARD_MALLOC
   GC_INIT();
   GC_set_warn_proc(GC_ignore_warn_proc);
+#if defined(GC_THREADS) && !defined(SEQ_NO_THREADS)
   GC_allow_register_threads();
+#endif
   //__kmpc_set_gc_callbacks(GC_get_stack_base, (gc_setup_callback)GC_register_my_thread,
   //                        GC_add_roots, GC_remove_roots);
 #endif
@@ -143,43 +148,43 @@ SEQ_FUNC char **seq_env() { return environ; }
  * GC
  */
 
-SEQ_FUNC void *seq_alloc(size_t n) {
+SEQ_FUNC void *seq_alloc(seq_int_t n) {
 #if USE_STANDARD_MALLOC
-  return malloc(n);
+  return malloc((size_t)n);
 #else
-  return GC_MALLOC(n);
+  return GC_MALLOC((size_t)n);
 #endif
 }
 
-SEQ_FUNC void *seq_alloc_atomic(size_t n) {
+SEQ_FUNC void *seq_alloc_atomic(seq_int_t n) {
 #if USE_STANDARD_MALLOC
-  return malloc(n);
+  return malloc((size_t)n);
 #else
-  return GC_MALLOC_ATOMIC(n);
+  return GC_MALLOC_ATOMIC((size_t)n);
 #endif
 }
 
-SEQ_FUNC void *seq_alloc_uncollectable(size_t n) {
+SEQ_FUNC void *seq_alloc_uncollectable(seq_int_t n) {
 #if USE_STANDARD_MALLOC
-  return malloc(n);
+  return malloc((size_t)n);
 #else
-  return GC_MALLOC_UNCOLLECTABLE(n);
+  return GC_MALLOC_UNCOLLECTABLE((size_t)n);
 #endif
 }
 
-SEQ_FUNC void *seq_alloc_atomic_uncollectable(size_t n) {
+SEQ_FUNC void *seq_alloc_atomic_uncollectable(seq_int_t n) {
 #if USE_STANDARD_MALLOC
-  return malloc(n);
+  return malloc((size_t)n);
 #else
-  return GC_MALLOC_ATOMIC_UNCOLLECTABLE(n);
+  return GC_MALLOC_ATOMIC_UNCOLLECTABLE((size_t)n);
 #endif
 }
 
-SEQ_FUNC void *seq_realloc(void *p, size_t newsize, size_t oldsize) {
+SEQ_FUNC void *seq_realloc(void *p, seq_int_t newsize, seq_int_t oldsize) {
 #if USE_STANDARD_MALLOC
-  return realloc(p, newsize);
+  return realloc(p, (size_t)newsize);
 #else
-  return GC_REALLOC(p, newsize);
+  return GC_REALLOC(p, (size_t)newsize);
 #endif
 }
 
@@ -256,35 +261,43 @@ template <typename T> seq_str_t fmt_conv(T n, seq_str_t format, bool *error) {
   }
 }
 
-SEQ_FUNC seq_str_t seq_str_int(seq_int_t n, seq_str_t format, bool *error) {
+SEQ_FUNC seq_str_t seq_str_int(seq_int_t n, SEQ_STR_PARAM(format), bool *error) {
+  SEQ_STR_LOCAL(format);
   return fmt_conv<seq_int_t>(n, format, error);
 }
 
-SEQ_FUNC seq_str_t seq_str_uint(seq_int_t n, seq_str_t format, bool *error) {
+SEQ_FUNC seq_str_t seq_str_uint(seq_int_t n, SEQ_STR_PARAM(format), bool *error) {
+  SEQ_STR_LOCAL(format);
   return fmt_conv<uint64_t>(n, format, error);
 }
 
-SEQ_FUNC seq_str_t seq_str_float(double f, seq_str_t format, bool *error) {
+SEQ_FUNC seq_str_t seq_str_float(double f, SEQ_STR_PARAM(format), bool *error) {
+  SEQ_STR_LOCAL(format);
   return fmt_conv<double>(f, format, error);
 }
 
-SEQ_FUNC seq_str_t seq_str_ptr(void *p, seq_str_t format, bool *error) {
+SEQ_FUNC seq_str_t seq_str_ptr(void *p, SEQ_STR_PARAM(format), bool *error) {
+  SEQ_STR_LOCAL(format);
   return fmt_conv(fmt::ptr(p), format, error);
 }
 
-SEQ_FUNC seq_str_t seq_str_str(seq_str_t s, seq_str_t format, bool *error) {
+SEQ_FUNC seq_str_t seq_str_str(SEQ_STR_PARAM(s), SEQ_STR_PARAM(format), bool *error) {
+  SEQ_STR_LOCAL(s);
+  SEQ_STR_LOCAL(format);
   std::string t(s.str, s.len);
   return fmt_conv(t, format, error);
 }
 
-SEQ_FUNC seq_int_t seq_int_from_str(seq_str_t s, const char **e, int base) {
+SEQ_FUNC seq_int_t seq_int_from_str(SEQ_STR_PARAM(s), const char **e, int base) {
+  SEQ_STR_LOCAL(s);
   seq_int_t result;
   auto r = fast_float::from_chars(s.str, s.str + s.len, result, base);
   *e = (r.ec == std::errc()) ? r.ptr : s.str;
   return result;
 }
 
-SEQ_FUNC double seq_float_from_str(seq_str_t s, const char **e) {
+SEQ_FUNC double seq_float_from_str(SEQ_STR_PARAM(s), const char **e) {
+  SEQ_STR_LOCAL(s);
   double result;
   auto r = fast_float::from_chars(s.str, s.str + s.len, result);
   *e = (r.ec == std::errc() || r.ec == std::errc::result_out_of_range) ? r.ptr : s.str;
@@ -305,12 +318,22 @@ SEQ_FUNC seq_str_t seq_check_errno() {
   return {0, nullptr};
 }
 
-SEQ_FUNC void seq_print(seq_str_t str) { seq_print_full(str, stdout); }
+SEQ_FUNC void seq_print(SEQ_STR_PARAM(str)) {
+  SEQ_STR_LOCAL(str);
+  seq_print_full(
+#ifdef __wasm__
+    str.len, str.str,
+#else
+    str,
+#endif
+    stdout);
+}
 
 static std::ostringstream capture;
 static std::mutex captureLock;
 
-SEQ_FUNC void seq_print_full(seq_str_t str, FILE *fo) {
+SEQ_FUNC void seq_print_full(SEQ_STR_PARAM(str), FILE *fo) {
+  SEQ_STR_LOCAL(str);
   if ((seq_flags & SEQ_FLAG_CAPTURE_OUTPUT) && (fo == stdout || fo == stderr)) {
     captureLock.lock();
     capture.write(str.str, str.len);
@@ -382,3 +405,4 @@ SEQ_FUNC void seq_rlock_release(void *lock) {
   auto *m = (std::recursive_timed_mutex *)lock;
   m->unlock();
 }
+

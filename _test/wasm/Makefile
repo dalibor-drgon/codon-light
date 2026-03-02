@@ -1,6 +1,6 @@
 # Test Makefile for WebAssembly target (Emscripten)
 #
-# Requires: Emscripten SDK (source emsdk_env.sh first)
+# Requires: Emscripten SDK (emcc must be in PATH)
 #
 # Usage:
 #   make            # build library + compile + link test
@@ -17,27 +17,30 @@ TEST_OBJ       := test.o
 TEST_OUT       := test.js
 
 # Compiler and flags
-CODON   := /home/deli/.codon/bin/codon
-CXX     := em++
-CXXFLAGS := -std=c++17 -fwasm-exceptions
-LDFLAGS  := -fwasm-exceptions -sALLOW_MEMORY_GROWTH=1
+CODON    := /home/deli/.codon/bin/codon
+# Node 20+ has global fetch() which confuses emscripten 3.1.5's wasm loader.
+# --no-experimental-fetch disables it so the loader uses fs.readFileSync instead.
+NODE     ?= $(HOME)/.nvm/versions/node/v20.20.0/bin/node --no-experimental-fetch
+# Wrap em++ through a patch script to fix llvm-nm parsing bug in emscripten 3.1.5.
+# Remove this wrapper when upgrading to emscripten >= 3.1.30.
+CXX      := python3 emcc_nm_patch.py em++
+CXXFLAGS := -std=c++17 -fexceptions
+LDFLAGS  := -fexceptions -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=node
 
 # Include directories
 INCLUDES := -I$(CODON_ROOT) \
             -I$(CODON_ROOT)/bdwgc/include \
             -I$(CODON_ROOT)/fast_float/include
 
-# Libraries
-#   codon-light        — runtime core
-#   gc                 — Boehm GC
-#   cpptrace           — backtrace (limited on wasm)
-#   fmt                — string formatting
-# Note: libdwarf/zstd/zlib may not be needed on wasm if cpptrace
-# uses a simpler backend. Adjust if link errors occur.
+# Libraries (no cpptrace on wasm)
+#   codon-light — runtime core
+#   gc          — Boehm GC
+#   fmt         — string formatting
+EMSCRIPTEN_SYSLIB := $(shell em-config CACHE)/sysroot/lib/wasm32-emscripten
 LIBS := -L$(BUILD_DIR) -lcodon-light \
         -L$(BUILD_DIR)/bdwgc -lgc \
-        -L$(BUILD_DIR)/cpptrace -lcpptrace \
-        -L$(BUILD_DIR)/fmt -lfmt
+        -L$(BUILD_DIR)/fmt -lfmt \
+        -L$(EMSCRIPTEN_SYSLIB) -lunwind-except
 
 .PHONY: all clean distclean build-lib run
 
@@ -52,12 +55,10 @@ build-lib:
 $(BUILD_DIR)/libcodon-light.a: build-lib
 	@echo "codon-light library is ready"
 
-# Compile test.py to object file
-# Note: codon must emit wasm-compatible object code.
-# You may need: codon build --obj --target wasm32 $(TEST_SRC) -o $(TEST_OBJ)
+# Compile test.py to wasm object file
 $(TEST_OBJ): $(TEST_SRC)
-	@echo "Compiling $(TEST_SRC) to object file..."
-	$(CODON) build --obj $(TEST_SRC) -o $(TEST_OBJ)
+	@echo "Compiling $(TEST_SRC) to wasm object file..."
+	$(CODON) build --obj --march=wasm32 --mcpu=generic --mattr= --disable-native $(TEST_SRC) -o $(TEST_OBJ)
 
 # Link with em++
 $(TEST_OUT): $(TEST_OBJ) $(BUILD_DIR)/libcodon-light.a
@@ -67,7 +68,7 @@ $(TEST_OUT): $(TEST_OBJ) $(BUILD_DIR)/libcodon-light.a
 
 run: $(TEST_OUT)
 	@echo "Running $(TEST_OUT) via node..."
-	node $(TEST_OUT)
+	$(NODE) $(TEST_OUT)
 
 clean:
 	rm -f $(TEST_OBJ) $(TEST_OUT) test.wasm
