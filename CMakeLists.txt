@@ -31,6 +31,7 @@ add_subdirectory(cpptrace)
 add_library(codon_rt_obj OBJECT
   lib.cpp
   exc.cpp
+  threading.cpp
 )
 target_include_directories(codon_rt_obj PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}

@@ -1,0 +1,667 @@
+# Copyright (C) 2022-2026 Exaloop Inc. <https://exaloop.io>
+
+# Thread-local variable indicator. Used internally by the compiler to mark
+# ThreadLocal variables.  Semantically identical to T.
+@tuple
+class ThreadLocal[T]:
+    def __new__(T: type) -> ThreadLocal[T]:
+        compile_error("this type cannot be instantiated")
+
+# ---------------------------------------------------------------------------
+# C bindings – existing lock primitives (lib.cpp)
+# ---------------------------------------------------------------------------
+
+@pure
+@C
+def seq_lock_new() -> cobj:
+    pass
+
+@nocapture
+@C
+def seq_lock_acquire(a: cobj, b: bool, c: float) -> bool:
+    pass
+
+@nocapture
+@C
+def seq_lock_release(a: cobj) -> None:
+    pass
+
+@pure
+@C
+def seq_rlock_new() -> cobj:
+    pass
+
+@nocapture
+@C
+def seq_rlock_acquire(a: cobj, b: bool, c: float) -> bool:
+    pass
+
+@nocapture
+@C
+def seq_rlock_release(a: cobj) -> None:
+    pass
+
+# ---------------------------------------------------------------------------
+# C bindings – threading.cpp (C11 threads)
+# ---------------------------------------------------------------------------
+
+# Thread
+@nocapture
+@C
+def seq_thr_start(fn: cobj, data: cobj, daemon: bool) -> cobj:
+    pass
+
+@nocapture
+@C
+def seq_thr_join(handle: cobj, timeout: float) -> bool:
+    pass
+
+@nocapture
+@C
+def seq_thr_is_alive(handle: cobj) -> bool:
+    pass
+
+@pure
+@C
+def seq_thr_get_id(handle: cobj) -> int:
+    pass
+
+@pure
+@C
+def seq_thr_self_id() -> int:
+    pass
+
+@pure
+@C
+def seq_thr_main_id() -> int:
+    pass
+
+@pure
+@C
+def seq_thr_active_count() -> int:
+    pass
+
+@nocapture
+@C
+def seq_thr_stack_size(new_size: int) -> int:
+    pass
+
+# Condition
+@pure
+@C
+def seq_cond_new(ext_lock: cobj, is_rlock: bool) -> cobj:
+    pass
+
+@nocapture
+@C
+def seq_cond_acquire(cond: cobj, block: bool, timeout: float) -> bool:
+    pass
+
+@nocapture
+@C
+def seq_cond_release(cond: cobj) -> None:
+    pass
+
+@nocapture
+@C
+def seq_cond_wait(cond: cobj, timeout: float) -> bool:
+    pass
+
+@nocapture
+@C
+def seq_cond_notify(cond: cobj, n: i32) -> None:
+    pass
+
+@nocapture
+@C
+def seq_cond_notify_all(cond: cobj) -> None:
+    pass
+
+# Semaphore
+@pure
+@C
+def seq_sem_new(value: i32, max_val: i32) -> cobj:
+    pass
+
+@nocapture
+@C
+def seq_sem_acquire(sem: cobj, block: bool, timeout: float) -> bool:
+    pass
+
+@nocapture
+@C
+def seq_sem_release(sem: cobj) -> bool:
+    pass
+
+@pure
+@C
+def seq_sem_get_value(sem: cobj) -> i32:
+    pass
+
+# Event
+@pure
+@C
+def seq_event_new() -> cobj:
+    pass
+
+@nocapture
+@C
+def seq_event_set(ev: cobj) -> None:
+    pass
+
+@nocapture
+@C
+def seq_event_clear(ev: cobj) -> None:
+    pass
+
+@pure
+@C
+def seq_event_is_set(ev: cobj) -> bool:
+    pass
+
+@nocapture
+@C
+def seq_event_wait(ev: cobj, timeout: float) -> bool:
+    pass
+
+# Barrier
+@pure
+@C
+def seq_barrier_new(parties: i32) -> cobj:
+    pass
+
+@nocapture
+@C
+def seq_barrier_enter(barrier: cobj, timeout: float) -> i32:
+    pass
+
+@nocapture
+@C
+def seq_barrier_release(barrier: cobj, broken: bool) -> None:
+    pass
+
+@nocapture
+@C
+def seq_barrier_reset(barrier: cobj) -> None:
+    pass
+
+@nocapture
+@C
+def seq_barrier_abort(barrier: cobj) -> None:
+    pass
+
+@pure
+@C
+def seq_barrier_parties(barrier: cobj) -> i32:
+    pass
+
+@nocapture
+@C
+def seq_barrier_n_waiting(barrier: cobj) -> i32:
+    pass
+
+@nocapture
+@C
+def seq_barrier_broken(barrier: cobj) -> bool:
+    pass
+
+# ---------------------------------------------------------------------------
+# Lock
+# ---------------------------------------------------------------------------
+
+@tuple
+class Lock:
+    p: cobj
+
+    def __new__() -> Lock:
+        return Lock(seq_lock_new())
+
+    def acquire(self, block: bool = True, timeout: float = -1.0) -> bool:
+        if timeout >= 0.0 and not block:
+            raise ValueError("can't specify a timeout for a non-blocking call")
+        return seq_lock_acquire(self.p, block, timeout)
+
+    def release(self):
+        seq_lock_release(self.p)
+
+    def locked(self) -> bool:
+        # Try a non-blocking acquire; if it fails the lock is held
+        if seq_lock_acquire(self.p, False, -1.0):
+            seq_lock_release(self.p)
+            return False
+        return True
+
+    def __enter__(self):
+        self.acquire()
+
+    def __exit__(self):
+        self.release()
+
+# ---------------------------------------------------------------------------
+# RLock
+# ---------------------------------------------------------------------------
+
+@tuple
+class RLock:
+    p: cobj
+
+    def __new__() -> RLock:
+        return RLock(seq_rlock_new())
+
+    def acquire(self, block: bool = True, timeout: float = -1.0) -> bool:
+        if timeout >= 0.0 and not block:
+            raise ValueError("can't specify a timeout for a non-blocking call")
+        return seq_rlock_acquire(self.p, block, timeout)
+
+    def release(self):
+        seq_rlock_release(self.p)
+
+    def __enter__(self):
+        self.acquire()
+
+    def __exit__(self):
+        self.release()
+
+# ---------------------------------------------------------------------------
+# Condition
+# ---------------------------------------------------------------------------
+
+class Condition:
+    _p: cobj   # seq_cond_ctx*
+
+    def __init__(self, lock: Lock):
+        self._p = seq_cond_new(lock.p, False)
+
+    @overload
+    def __init__(self, lock: RLock):
+        self._p = seq_cond_new(lock.p, True)
+
+    @overload
+    def __init__(self):
+        self._p = seq_cond_new(seq_lock_new(), False)
+
+    def acquire(self, block: bool = True, timeout: float = -1.0) -> bool:
+        if timeout >= 0.0 and not block:
+            raise ValueError("can't specify a timeout for a non-blocking call")
+        return seq_cond_acquire(self._p, block, timeout)
+
+    def release(self):
+        seq_cond_release(self._p)
+
+    def __enter__(self):
+        self.acquire()
+
+    def __exit__(self):
+        self.release()
+
+    def wait(self, timeout: float = -1.0) -> bool:
+        return seq_cond_wait(self._p, timeout)
+
+    def wait_for(self, predicate, timeout: float = -1.0) -> bool:
+        from time import time as _time
+        if predicate():
+            return True
+        if timeout < 0.0:
+            while not predicate():
+                self.wait()
+            return True
+        deadline = _time() + timeout
+        while not predicate():
+            remaining = deadline - _time()
+            if remaining <= 0.0:
+                return predicate()
+            self.wait(timeout=remaining)
+        return True
+
+    def notify(self, n: int = 1):
+        seq_cond_notify(self._p, i32(n))
+
+    def notify_all(self):
+        seq_cond_notify_all(self._p)
+
+# ---------------------------------------------------------------------------
+# Semaphore
+# ---------------------------------------------------------------------------
+
+class Semaphore:
+    _p: cobj
+
+    def __init__(self, value: int = 1):
+        if value < 0:
+            raise ValueError("semaphore initial value must be >= 0")
+        self._p = seq_sem_new(i32(value), i32(-1))
+
+    def acquire(self, block: bool = True, timeout: float = -1.0) -> bool:
+        if timeout >= 0.0 and not block:
+            raise ValueError("can't specify a timeout for a non-blocking call")
+        return seq_sem_acquire(self._p, block, timeout)
+
+    def release(self):
+        seq_sem_release(self._p)
+
+    def __enter__(self):
+        self.acquire()
+
+    def __exit__(self):
+        self.release()
+
+# ---------------------------------------------------------------------------
+# BoundedSemaphore
+# ---------------------------------------------------------------------------
+
+class BoundedSemaphore:
+    _p: cobj
+
+    def __init__(self, value: int = 1):
+        if value < 0:
+            raise ValueError("semaphore initial value must be >= 0")
+        self._p = seq_sem_new(i32(value), i32(value))
+
+    def acquire(self, block: bool = True, timeout: float = -1.0) -> bool:
+        if timeout >= 0.0 and not block:
+            raise ValueError("can't specify a timeout for a non-blocking call")
+        return seq_sem_acquire(self._p, block, timeout)
+
+    def release(self):
+        if not seq_sem_release(self._p):
+            raise ValueError("BoundedSemaphore released too many times")
+
+    def __enter__(self):
+        self.acquire()
+
+    def __exit__(self):
+        self.release()
+
+# ---------------------------------------------------------------------------
+# Event
+# ---------------------------------------------------------------------------
+
+class Event:
+    _p: cobj
+
+    def __init__(self):
+        self._p = seq_event_new()
+
+    def is_set(self) -> bool:
+        return seq_event_is_set(self._p)
+
+    def set(self):
+        seq_event_set(self._p)
+
+    def clear(self):
+        seq_event_clear(self._p)
+
+    def wait(self, timeout: float = -1.0) -> bool:
+        return seq_event_wait(self._p, timeout)
+
+# ---------------------------------------------------------------------------
+# Thread
+# ---------------------------------------------------------------------------
+
+class Thread[F]:
+    _target: F
+    _name: str
+    _daemon: bool
+    _handle: cobj
+
+    def __init__(self, target: F, name: str = "", daemon: bool = False):
+        self._target = target
+        self._name   = name
+        self._daemon = daemon
+        self._handle = cobj()
+
+    @staticmethod
+    def _dispatch(data: Ptr[byte]) -> None:
+        (Ptr[F](data))[0]()
+
+    def start(self):
+        if bool(self._handle):
+            raise RuntimeError("thread already started")
+        # Heap-allocate the target so the C thread can reach it after this
+        # stack frame returns.  The ctx (seq_alloc_uncollectable) keeps data
+        # alive as a GC root, so no explicit pinning is needed.
+        storage    = Ptr[F](1)
+        storage[0] = self._target
+        h = seq_thr_start(self._dispatch.__raw__(), storage.as_byte(), self._daemon)
+        if not bool(h):
+            raise RuntimeError("thread creation failed")
+        self._handle = h
+
+    def run(self):
+        self._target()
+
+    def join(self, timeout: float = -1.0):
+        if not bool(self._handle):
+            raise RuntimeError("thread has not been started")
+        if not seq_thr_join(self._handle, timeout):
+            pass  # timed out – mimic Python (no exception on timeout)
+
+    def is_alive(self) -> bool:
+        if not bool(self._handle):
+            return False
+        return seq_thr_is_alive(self._handle)
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @name.setter
+    def name(self, value: str):
+        self._name = value
+
+    @property
+    def daemon(self) -> bool:
+        return self._daemon
+
+    @daemon.setter
+    def daemon(self, value: bool):
+        if bool(self._handle):
+            raise RuntimeError("cannot set daemon status of active thread")
+        self._daemon = value
+
+    @property
+    def ident(self) -> int:
+        if not bool(self._handle):
+            return -1
+        return seq_thr_get_id(self._handle)
+
+    @property
+    def native_id(self) -> int:
+        return self.ident
+
+    def __repr__(self) -> str:
+        status = "started" if bool(self._handle) else "initial"
+        if bool(self._handle) and seq_thr_is_alive(self._handle):
+            status = "alive"
+        name = self._name if self._name else "Thread"
+        return f"<Thread({name}, {status})>"
+
+# ---------------------------------------------------------------------------
+# Timer (Thread that fires after a delay)
+# ---------------------------------------------------------------------------
+
+class Timer[F]:
+    _interval: float
+    _function: F
+    _cancel: Event
+    _handle: cobj
+    _name: str
+    _daemon: bool
+
+    def __init__(self, interval: float, function: F,
+                 name: str = "", daemon: bool = False):
+        self._interval = interval
+        self._function = function
+        self._cancel   = Event()
+        self._handle   = cobj()
+        self._name     = name
+        self._daemon   = daemon
+
+    def cancel(self):
+        self._cancel.set()
+
+    def run(self):
+        if not self._cancel.wait(timeout=self._interval):
+            self._function()
+
+    @staticmethod
+    def _dispatch(data: Ptr[byte]) -> None:
+        (Ptr[Timer[F]](data))[0].run()
+
+    def start(self):
+        if bool(self._handle):
+            raise RuntimeError("timer already started")
+        # Store the Timer object itself; _dispatch calls .run() on it.
+        # Timer[F] is a class (reference type) so this stores the reference.
+        storage    = Ptr[Timer[F]](1)
+        storage[0] = self
+        h = seq_thr_start(self._dispatch.__raw__(), storage.as_byte(), self._daemon)
+        if not bool(h):
+            raise RuntimeError("timer thread creation failed")
+        self._handle = h
+
+    def is_alive(self) -> bool:
+        if not bool(self._handle):
+            return False
+        return seq_thr_is_alive(self._handle)
+
+    def join(self, timeout: float = -1.0):
+        if not bool(self._handle):
+            raise RuntimeError("timer has not been started")
+        seq_thr_join(self._handle, timeout)
+
+# ---------------------------------------------------------------------------
+# Barrier
+# ---------------------------------------------------------------------------
+
+class BrokenBarrierError(Exception):
+    def __init__(self, message: str = "barrier broken"):
+        super().__init__(message)
+
+class Barrier[F]:
+    _p: cobj
+    _action: Optional[F]
+    _timeout: float
+
+    def __init__(self, parties: int, action: Optional[F] = None,
+                 timeout: float = -1.0):
+        if parties < 1:
+            raise ValueError("parties must be >= 1")
+        self._p       = seq_barrier_new(i32(parties))
+        self._action  = action
+        self._timeout = timeout
+
+    @overload
+    def __init__(self, parties: int, timeout: float = -1.0):
+        if parties < 1:
+            raise ValueError("parties must be >= 1")
+        self._p      = seq_barrier_new(i32(parties))
+        self._action = None
+        self._timeout = timeout
+
+    def wait(self, timeout: float = -1.0) -> int:
+        t = self._timeout if timeout < 0.0 else timeout
+        idx = int(seq_barrier_enter(self._p, t))
+        if idx == -1:
+            raise BrokenBarrierError()
+        if idx == -2:
+            # This thread is the action/release thread
+            broken = False
+            if self._action is not None:
+                try:
+                    (self._action)()
+                except:
+                    broken = True
+            seq_barrier_release(self._p, broken)
+            if broken:
+                raise BrokenBarrierError("barrier action raised an exception")
+            return seq_barrier_parties(self._p) - 1
+        return idx
+
+    def reset(self):
+        seq_barrier_reset(self._p)
+
+    def abort(self):
+        seq_barrier_abort(self._p)
+
+    @property
+    def parties(self) -> int:
+        return int(seq_barrier_parties(self._p))
+
+    @property
+    def n_waiting(self) -> int:
+        return int(seq_barrier_n_waiting(self._p))
+
+    @property
+    def broken(self) -> bool:
+        return seq_barrier_broken(self._p)
+
+# Barrier with no action (simpler construction)
+class SimpleBarrier:
+    _p: cobj
+
+    def __init__(self, parties: int, timeout: float = -1.0):
+        if parties < 1:
+            raise ValueError("parties must be >= 1")
+        self._p      = seq_barrier_new(i32(parties))
+        self._timeout = timeout
+
+    def wait(self, timeout: float = -1.0) -> int:
+        t = self._timeout if timeout < 0.0 else timeout
+        idx = int(seq_barrier_enter(self._p, t))
+        if idx == -1:
+            raise BrokenBarrierError()
+        if idx == -2:
+            seq_barrier_release(self._p, False)
+            return int(seq_barrier_parties(self._p)) - 1
+        return idx
+
+    def reset(self):
+        seq_barrier_reset(self._p)
+
+    def abort(self):
+        seq_barrier_abort(self._p)
+
+    @property
+    def parties(self) -> int:
+        return int(seq_barrier_parties(self._p))
+
+    @property
+    def n_waiting(self) -> int:
+        return int(seq_barrier_n_waiting(self._p))
+
+    @property
+    def broken(self) -> bool:
+        return seq_barrier_broken(self._p)
+
+# ---------------------------------------------------------------------------
+# Module-level functions
+# ---------------------------------------------------------------------------
+
+def active_count() -> int:
+    return seq_thr_active_count()
+
+def get_ident() -> int:
+    return seq_thr_self_id()
+
+def get_native_id() -> int:
+    return seq_thr_self_id()
+
+def main_thread_id() -> int:
+    return seq_thr_main_id()
+
+def stack_size(size: int = -1) -> int:
+    return seq_thr_stack_size(size)
+
+def settrace(func):
+    pass  # no-op: Codon does not have a trace hook mechanism
+
+def setprofile(func):
+    pass  # no-op
+
+# ---------------------------------------------------------------------------
+# Convenience: current_thread returns the caller's thread ident
+# ---------------------------------------------------------------------------
+
+def current_thread_id() -> int:
+    return seq_thr_self_id()
